@@ -693,9 +693,15 @@ fun AuralisRoot(
                 exit = slideOutVertically(targetOffsetY = { it / 4 }) + fadeOut(tween(150))
             ) {
                 YtMusicLoginScreen(
-                    onConnected = { cookie, name, handle, photo ->
+                    onConnected = { cookie, name, handle, photo, authUser, pageId, visitorData, clientVersion ->
                         scope.launch {
-                            prefsRepo.saveYtSession(cookie, name, handle, photo)
+                            com.auralis.player.data.online.YtMusicAuthEngine.configureSession(
+                                authUser = authUser,
+                                pageId = pageId,
+                                visitorData = visitorData,
+                                clientVersion = clientVersion
+                            )
+                            prefsRepo.saveYtSession(cookie, name, handle, photo, authUser, pageId, visitorData, clientVersion)
                             showYtLogin = false
                             controller.showMessage("Signed in as $name")
                             controller.refreshDiscover()

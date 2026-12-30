@@ -72,7 +72,11 @@ data class UserPreferences(
     val ytCookie: String = "",
     val ytAccountName: String = "",
     val ytChannelHandle: String = "",
-    val ytPhotoUrl: String = ""
+    val ytPhotoUrl: String = "",
+    val ytAuthUser: String = "0",
+    val ytPageId: String = "",
+    val ytVisitorData: String = "",
+    val ytClientVersion: String = ""
 ) {
     val isYtSignedIn: Boolean
         get() {
@@ -83,7 +87,7 @@ data class UserPreferences(
                 if (idx <= 0) return@any false
                 val k = part.substring(0, idx).trim()
                 val v = part.substring(idx + 1).trim()
-                (k == "SAPISID" || k == "__Secure-3PAPISID") && v.isNotEmpty()
+                (k == "SAPISID" || k == "__Secure-1PAPISID" || k == "__Secure-3PAPISID") && v.isNotEmpty()
             }
         }
 
@@ -138,6 +142,10 @@ class PreferencesRepository(private val context: Context) {
         val YT_NAME = stringPreferencesKey("yt_account_name")
         val YT_HANDLE = stringPreferencesKey("yt_channel_handle")
         val YT_PHOTO = stringPreferencesKey("yt_photo_url")
+        val YT_AUTH_USER = stringPreferencesKey("yt_auth_user")
+        val YT_PAGE_ID = stringPreferencesKey("yt_page_id")
+        val YT_VISITOR_DATA = stringPreferencesKey("yt_visitor_data")
+        val YT_CLIENT_VER = stringPreferencesKey("yt_client_version")
     }
 
     private fun safeFloat(v: Float, min: Float, max: Float, default: Float): Float =
@@ -199,7 +207,11 @@ class PreferencesRepository(private val context: Context) {
                 ytCookie = p[Keys.YT_COOKIE] ?: "",
                 ytAccountName = p[Keys.YT_NAME] ?: "",
                 ytChannelHandle = p[Keys.YT_HANDLE] ?: "",
-                ytPhotoUrl = p[Keys.YT_PHOTO] ?: ""
+                ytPhotoUrl = p[Keys.YT_PHOTO] ?: "",
+                ytAuthUser = p[Keys.YT_AUTH_USER] ?: "0",
+                ytPageId = p[Keys.YT_PAGE_ID] ?: "",
+                ytVisitorData = p[Keys.YT_VISITOR_DATA] ?: "",
+                ytClientVersion = p[Keys.YT_CLIENT_VER] ?: ""
             )
         }
 
@@ -248,12 +260,25 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setSubdlApiKey(key: String) = context.auralisDataStore.edit { it[Keys.SUBDL_KEY] = key.trim() }
 
-    suspend fun saveYtSession(cookie: String, name: String, handle: String = "", photoUrl: String = "") =
+    suspend fun saveYtSession(
+        cookie: String,
+        name: String,
+        handle: String = "",
+        photoUrl: String = "",
+        authUser: String = "0",
+        pageId: String = "",
+        visitorData: String = "",
+        clientVersion: String = ""
+    ) =
         context.auralisDataStore.edit {
             it[Keys.YT_COOKIE] = cookie
             it[Keys.YT_NAME] = name
             it[Keys.YT_HANDLE] = handle
             it[Keys.YT_PHOTO] = photoUrl
+            it[Keys.YT_AUTH_USER] = authUser.ifBlank { "0" }
+            it[Keys.YT_PAGE_ID] = pageId
+            it[Keys.YT_VISITOR_DATA] = visitorData
+            it[Keys.YT_CLIENT_VER] = clientVersion
         }
 
     suspend fun clearYtSession() = context.auralisDataStore.edit {
@@ -261,6 +286,10 @@ class PreferencesRepository(private val context: Context) {
         it.remove(Keys.YT_NAME)
         it.remove(Keys.YT_HANDLE)
         it.remove(Keys.YT_PHOTO)
+        it.remove(Keys.YT_AUTH_USER)
+        it.remove(Keys.YT_PAGE_ID)
+        it.remove(Keys.YT_VISITOR_DATA)
+        it.remove(Keys.YT_CLIENT_VER)
     }
 
     suspend fun saveAudioSettings(

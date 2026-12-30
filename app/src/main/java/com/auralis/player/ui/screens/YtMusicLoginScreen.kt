@@ -79,13 +79,78 @@ private fun isAllowedAuthHost(url: String?): Boolean {
 }
 
 private fun mergeYtCookies(cm: CookieManager): String {
-    val ytMap = YtMusicAuthEngine.parseCookies(cm.getCookie("https://www.youtube.com").orEmpty())
+    val baseMap = YtMusicAuthEngine.parseCookies(cm.getCookie("https://youtube.com").orEmpty())
+    val wwwMap = YtMusicAuthEngine.parseCookies(cm.getCookie("https://www.youtube.com").orEmpty())
     val musicMap = YtMusicAuthEngine.parseCookies(cm.getCookie("https://music.youtube.com").orEmpty())
-    val merged = LinkedHashMap<String, String>(ytMap.size + musicMap.size)
-    merged.putAll(ytMap)
+    val merged = LinkedHashMap<String, String>(baseMap.size + wwwMap.size + musicMap.size)
+    merged.putAll(baseMap)
+    merged.putAll(wwwMap)
     merged.putAll(musicMap)
     return merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
 }
+
+private fun hasAnyYtAuthCookie(raw: String): Boolean {
+    val parsed = YtMusicAuthEngine.parseCookies(raw)
+    return parsed.containsKey("SAPISID") ||
+        parsed.containsKey("__Secure-1PAPISID") ||
+        parsed.containsKey("__Secure-3PAPISID")
+}
+
+private suspend fun readWebViewSessionMeta(webView: WebView?): com.auralis.player.data.online.YtSessionMeta =
+    kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+        if (webView == null) {
+            cont.resumeWith(Result.success(com.auralis.player.data.online.YtSessionMeta()))
+            return@suspendCancellableCoroutine
+        }
+        val script = """
+            (function(){
+              try {
+                var c = window.ytcfg;
+                var get = function(k){ return (c && c.get) ? c.get(k) : null; };
+                var logged = Boolean(get('LOGGED_IN'));
+                var authUser = get('SESSION_INDEX');
+                var pageId = get('DELEGATED_SESSION_ID') || '';
+                var visitor = get('VISITOR_DATA') || '';
+                var ver = get('INNERTUBE_CLIENT_VERSION') || '';
+                var avatar = document.querySelector('img.ytmusic-settings-button, ytm-topbar-menu-button-renderer img, #avatar-btn img');
+                var photo = avatar && avatar.src && avatar.src.indexOf('https://') === 0 ? avatar.src : '';
+                var nameEl = document.querySelector('ytmusic-shelf-renderer .strapline, .account-name, #account-name');
+                var domName = nameEl && nameEl.textContent ? nameEl.textContent.trim() : '';
+                return JSON.stringify({
+                  loggedIn: logged,
+                  authUser: (authUser !== null && authUser !== undefined) ? String(authUser) : '0',
+                  pageId: String(pageId),
+                  visitorData: String(visitor),
+                  clientVersion: String(ver),
+                  domName: domName.slice(0, 60),
+                  domPhoto: photo
+                });
+              } catch(e) {
+                return '{}';
+              }
+            })();
+        """.trimIndent()
+        runCatching {
+            webView.evaluateJavascript(script) { raw ->
+                val meta = runCatching {
+                    val decoded = org.json.JSONTokener(raw ?: "{}").nextValue()?.toString().orEmpty()
+                    val obj = org.json.JSONObject(decoded.ifBlank { "{}" })
+                    com.auralis.player.data.online.YtSessionMeta(
+                        authUser = obj.optString("authUser", "0"),
+                        pageId = obj.optString("pageId", ""),
+                        visitorData = obj.optString("visitorData", ""),
+                        clientVersion = obj.optString("clientVersion", ""),
+                        loggedIn = obj.optBoolean("loggedIn", false),
+                        domName = obj.optString("domName", ""),
+                        domPhoto = obj.optString("domPhoto", "")
+                    )
+                }.getOrDefault(com.auralis.player.data.online.YtSessionMeta())
+                if (cont.isActive) cont.resumeWith(Result.success(meta))
+            }
+        }.onFailure {
+            if (cont.isActive) cont.resumeWith(Result.success(com.auralis.player.data.online.YtSessionMeta()))
+        }
+    }
 
 /**
  * Hardened on-device YouTube Music WebView sign-in.
@@ -94,7 +159,16 @@ private fun mergeYtCookies(cm: CookieManager): String {
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun YtMusicLoginScreen(
-    onConnected: (cookie: String, name: String, handle: String, photoUrl: String) -> Unit,
+    onConnected: (
+        cookie: String,
+        name: String,
+        handle: String,
+        photoUrl: String,
+        authUser: String,
+        pageId: String,
+        visitorData: String,
+        clientVersion: String
+    ) -> Unit,
     onClose: () -> Unit
 ) {
     val tokens = LocalAuralisTokens.current
@@ -187,19 +261,29 @@ fun YtMusicLoginScreen(
                             val cm = CookieManager.getInstance()
                             cm.flush()
                             val refreshed = mergeYtCookies(cm).ifBlank { latestCookie }
-                            val info = YtMusicAuthEngine.fetchAccountInfo(refreshed)
-                            if (info == null) {
+                            val meta = readWebViewSessionMeta(webViewRef)
+                            val result = YtMusicAuthEngine.verifySession(refreshed, meta)
+                            if (!result.isSuccess) {
                                 statusIsError = true
-                                statusText = "Could not verify session. Open music.youtube.com and retry Finish."
+                                statusText = result.error ?: "Could not verify session. Reload music.youtube.com and retry Finish."
                                 isVerifying = false
                                 return@launch
                             }
-                            onConnected(refreshed, info.first, info.second, info.third)
+                            onConnected(
+                                refreshed,
+                                result.name,
+                                result.handle,
+                                result.photoUrl,
+                                result.authUser,
+                                result.pageId,
+                                result.visitorData,
+                                result.clientVersion
+                            )
                         } catch (ce: CancellationException) {
                             throw ce
-                        } catch (_: Throwable) {
+                        } catch (t: Throwable) {
                             statusIsError = true
-                            statusText = "Verification failed. Check your connection and tap Finish again."
+                            statusText = "Verification failed (${t.javaClass.simpleName}). Retry Finish."
                             isVerifying = false
                         }
                     }
@@ -263,15 +347,25 @@ fun YtMusicLoginScreen(
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 canGoBack = view?.canGoBack() == true
                                 val merged = mergeYtCookies(cm)
-                                val parsed = YtMusicAuthEngine.parseCookies(merged)
-                                val hasAuth = parsed.containsKey("SAPISID") || parsed.containsKey("__Secure-3PAPISID")
+                                val hasAuth = hasAnyYtAuthCookie(merged)
                                 val onMusic = url?.contains("music.youtube.com", ignoreCase = true) == true
                                 if (hasAuth && onMusic) {
                                     cm.flush()
                                     latestCookie = merged
                                     hasSessionCookie = true
                                     statusIsError = false
-                                    statusText = "Signed in! Tap Finish to sync your Home."
+                                    statusText = "Signed in! Tap Finish to sync your Home & Playlists."
+                                } else if (onMusic && view != null) {
+                                    view.evaluateJavascript("(function(){return Boolean(window.ytcfg&&ytcfg.get&&ytcfg.get('LOGGED_IN'));})();") { res ->
+                                        if (res?.trim() == "true") {
+                                            cm.flush()
+                                            val retry = mergeYtCookies(cm)
+                                            if (retry.isNotBlank()) latestCookie = retry
+                                            hasSessionCookie = true
+                                            statusIsError = false
+                                            statusText = "Signed in! Tap Finish to sync your Home & Playlists."
+                                        }
+                                    }
                                 }
                             }
 

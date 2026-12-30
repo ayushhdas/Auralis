@@ -25,9 +25,39 @@ data class YtHomeBundle(
     val playlists: List<YtPlaylistItem> = emptyList()
 )
 
+data class YtSessionMeta(
+    val authUser: String = "0",
+    val pageId: String = "",
+    val visitorData: String = "",
+    val clientVersion: String = "",
+    val loggedIn: Boolean = false,
+    val domName: String = "",
+    val domPhoto: String = ""
+)
+
+data class YtVerifyResult(
+    val name: String = "",
+    val handle: String = "",
+    val photoUrl: String = "",
+    val authUser: String = "0",
+    val pageId: String = "",
+    val visitorData: String = "",
+    val clientVersion: String = "",
+    val error: String? = null
+) {
+    val isSuccess: Boolean get() = error == null && name.isNotBlank()
+}
+
+private data class HttpJsonResult(
+    val json: JSONObject? = null,
+    val code: Int = 0,
+    val error: String? = null
+)
+
 /**
  * YouTube Music InnerTube Engine (WEB_REMIX) — enhanced with exact OuterTune/Metrolist endpoints:
- * - Full SAPISIDHASH + SAPISID1PHASH + SAPISID3PHASH auth headers
+ * - Spec-compliant independent SAPISIDHASH / SAPISID1PHASH / SAPISID3PHASH auth headers
+ * - Brand Account (`X-Goog-PageId`), multi-account (`X-Goog-AuthUser`), visitorData & live clientVersion
  * - User playlists sync (`FEmusic_liked_playlists` + `VLLM`) and tracklist loading (`VL<id>`)
  * - Smart Radio / Up-Next (`next` with `RDAMVM<videoId>`, works signed-in AND signed-out!)
  * - Real Explore & Charts (`FEmusic_charts`, `FEmusic_explore`)
@@ -36,11 +66,38 @@ data class YtHomeBundle(
 object YtMusicAuthEngine {
     private const val TAG = "YtMusicAuthEngine"
     private const val ORIGIN = "https://music.youtube.com"
-    private const val CLIENT_VER = "1.20260707.12.00"
+    private const val DEFAULT_CLIENT_VER = "1.20260707.12.00"
     private const val UA = OkHttpNewPipeDownloader.USER_AGENT
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private const val MAX_JSON_BYTES = 8 * 1024 * 1024
     private const val MAX_DEPTH = 30
+
+    @Volatile private var sessionAuthUser: String = "0"
+    @Volatile private var sessionPageId: String = ""
+    @Volatile private var sessionVisitorData: String = ""
+    @Volatile private var sessionClientVer: String = ""
+
+    fun configureSession(
+        authUser: String = "0",
+        pageId: String = "",
+        visitorData: String = "",
+        clientVersion: String = ""
+    ) {
+        sessionAuthUser = authUser.trim().takeIf { it.isNotEmpty() && it.all(Char::isDigit) } ?: "0"
+        sessionPageId = sanitizeHeaderValue(pageId)
+        sessionVisitorData = sanitizeHeaderValue(visitorData)
+        sessionClientVer = sanitizeHeaderValue(clientVersion)
+    }
+
+    fun clearSession() {
+        sessionAuthUser = "0"
+        sessionPageId = ""
+        sessionVisitorData = ""
+        sessionClientVer = ""
+    }
+
+    private fun activeClientVer(overrideVer: String = ""): String =
+        overrideVer.trim().ifBlank { sessionClientVer.ifBlank { DEFAULT_CLIENT_VER } }
 
     private val PARENS_REGEX = Regex("\\([^)]*\\)|\\[[^]]*]")
     private val UNICODE_SEP_REGEX = Regex("[^\\p{L}\\p{N}]+")
@@ -162,45 +219,182 @@ object YtMusicAuthEngine {
         return out
     }
 
-    fun buildSapisidAuthHeader(cookieHeader: String, nowSec: Long = System.currentTimeMillis() / 1000L): String? {
-        val map = parseCookies(cookieHeader)
-        val sapisid = map["SAPISID"] ?: map["__Secure-3PAPISID"] ?: map["APISID"] ?: return null
-        val payload = "$nowSec $sapisid $ORIGIN"
+    private fun sapisidSha1(value: String, nowSec: Long): String {
+        val payload = "$nowSec $value $ORIGIN"
         val digest = MessageDigest.getInstance("SHA-1").digest(payload.toByteArray(Charsets.UTF_8))
         val hex = digest.joinToString("") { "%02x".format(it) }
-        return "SAPISIDHASH ${nowSec}_$hex"
+        return "${nowSec}_$hex"
     }
 
-    private fun buildFullAuthHeader(cookieHeader: String, nowSec: Long = System.currentTimeMillis() / 1000L): String? {
+    fun buildSapisidAuthHeader(cookieHeader: String, nowSec: Long = System.currentTimeMillis() / 1000L): String? {
         val map = parseCookies(cookieHeader)
-        val sapisid = map["SAPISID"] ?: map["__Secure-3PAPISID"] ?: map["APISID"] ?: return null
-        val sha = MessageDigest.getInstance("SHA-1")
-            .digest("$nowSec $sapisid $ORIGIN".toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-        val h = "${nowSec}_$sha"
-        return "SAPISIDHASH $h SAPISID1PHASH $h SAPISID3PHASH $h"
+        val sapisid = map["SAPISID"] ?: map["__Secure-3PAPISID"] ?: map["__Secure-1PAPISID"] ?: map["APISID"] ?: return null
+        return "SAPISIDHASH ${sapisidSha1(sapisid, nowSec)}"
     }
 
-    suspend fun fetchAccountInfo(cookieHeader: String): Triple<String, String, String>? = withContext(Dispatchers.IO) {
-        val body = postJson(
-            endpoint = "account/account_menu",
-            cookieHeader = cookieHeader,
-            payload = JSONObject().put("context", webRemixContext())
-        ) ?: return@withContext null
-        runCatching {
-            val headers = mutableListOf<JSONObject>()
-            collectObjectsByKey(body, "activeAccountHeaderRenderer", headers, 0)
-            val hdr = headers.firstOrNull() ?: return@runCatching null
-            val name = hdr.optJSONObject("accountName")?.optString("simpleText")
-                ?.takeIf { it.isNotBlank() } ?: return@runCatching null
-            val handle = hdr.optJSONObject("channelHandle")?.optString("simpleText").orEmpty()
-            val photo = hdr.optJSONObject("accountPhoto")?.optJSONArray("thumbnails")
-                ?.let { arr -> if (arr.length() > 0) arr.optJSONObject(arr.length() - 1)?.optString("url") else null }
-                ?.takeIf { it.startsWith("https://") }
-                .orEmpty()
-            Triple(name, handle, photo)
-        }.onFailure { Log.w(TAG, "fetchAccountInfo parse failed", it) }.getOrNull()
+    /**
+     * Spec-compliant Google Authorization header: each scheme hashes its OWN matching cookie!
+     * (Reusing SAPISID's hash for SAPISID1PHASH / SAPISID3PHASH causes HTTP 401 when rotated.)
+     */
+    fun buildFullAuthHeader(cookieHeader: String, nowSec: Long = System.currentTimeMillis() / 1000L): String? {
+        val map = parseCookies(cookieHeader)
+        val parts = ArrayList<String>(3)
+        map["SAPISID"]?.let { parts.add("SAPISIDHASH ${sapisidSha1(it, nowSec)}") }
+        map["__Secure-1PAPISID"]?.let { parts.add("SAPISID1PHASH ${sapisidSha1(it, nowSec)}") }
+        map["__Secure-3PAPISID"]?.let { parts.add("SAPISID3PHASH ${sapisidSha1(it, nowSec)}") }
+        if (parts.isEmpty()) {
+            val fallback = map["APISID"] ?: return null
+            return "SAPISIDHASH ${sapisidSha1(fallback, nowSec)}"
+        }
+        return parts.joinToString(" ")
     }
+
+    fun extractJsonText(obj: JSONObject?): String {
+        if (obj == null) return ""
+        val simple = obj.optString("simpleText").trim()
+        if (simple.isNotEmpty()) return simple
+        val runs = obj.optJSONArray("runs") ?: return ""
+        return buildString {
+            for (i in 0 until runs.length()) {
+                append(runs.optJSONObject(i)?.optString("text").orEmpty())
+            }
+        }.trim()
+    }
+
+    private fun parseAccountMenu(body: JSONObject): Triple<String, String, String>? {
+        val headers = mutableListOf<JSONObject>()
+        collectObjectsByKey(body, "activeAccountHeaderRenderer", headers, 0)
+        val hdr = headers.firstOrNull() ?: return null
+        val name = extractJsonText(hdr.optJSONObject("accountName")).takeIf { it.isNotBlank() } ?: return null
+        val handle = extractJsonText(hdr.optJSONObject("channelHandle"))
+        val photo = hdr.optJSONObject("accountPhoto")?.optJSONArray("thumbnails")
+            ?.let { arr -> if (arr.length() > 0) arr.optJSONObject(arr.length() - 1)?.optString("url") else null }
+            ?.takeIf { it.startsWith("https://") }
+            .orEmpty()
+        return Triple(name, handle, photo)
+    }
+
+    suspend fun fetchAccountInfo(cookieHeader: String): Triple<String, String, String>? {
+        val res = verifySession(cookieHeader, YtSessionMeta(authUser = sessionAuthUser, pageId = sessionPageId, visitorData = sessionVisitorData, clientVersion = sessionClientVer))
+        return if (res.isSuccess) Triple(res.name, res.handle, res.photoUrl) else null
+    }
+
+    /**
+     * Multi-stage session verification handling Brand Accounts (X-Goog-PageId),
+     * multi-account sessions (X-Goog-AuthUser 0/1/2), rotated SAPISID1P/3P cookies,
+     * and FEmusic_home fallback verification when account_menu omits header metadata.
+     */
+    suspend fun verifySession(cookieHeader: String, meta: YtSessionMeta = YtSessionMeta()): YtVerifyResult =
+        withContext(Dispatchers.IO) {
+            val safeCookie = sanitizeHeaderValue(cookieHeader)
+            val parsedCookies = parseCookies(safeCookie)
+            val hasCookieAuth = parsedCookies.containsKey("SAPISID") ||
+                parsedCookies.containsKey("__Secure-1PAPISID") ||
+                parsedCookies.containsKey("__Secure-3PAPISID")
+            if (!hasCookieAuth) {
+                return@withContext YtVerifyResult(error = "Missing Google session cookie — tap Refresh and wait for music.youtube.com to load.")
+            }
+
+            val clientVer = activeClientVer(meta.clientVersion)
+            val initialAuthUser = meta.authUser.trim().takeIf { it.isNotEmpty() && it.all(Char::isDigit) } ?: "0"
+            val authCandidates = buildList {
+                add(initialAuthUser)
+                if ("0" !in this) add("0")
+                if ("1" !in this) add("1")
+                if ("2" !in this) add("2")
+            }
+
+            var lastStatus = 0
+            var lastError: String? = null
+            val menuPayload = JSONObject().put("context", webRemixContext(clientVer, meta.visitorData))
+
+            // 1. Primary: account/account_menu (tries live authUser/pageId, full auth + legacy SAPISIDHASH)
+            for (authUser in authCandidates) {
+                val pageIds = if (authUser == initialAuthUser && meta.pageId.isNotBlank()) {
+                    listOf(meta.pageId, "")
+                } else listOf("")
+
+                for (pageId in pageIds) {
+                    for (useLegacyAuth in listOf(false, true)) {
+                        val res = postJsonDetailed(
+                            endpoint = "account/account_menu",
+                            cookieHeader = safeCookie,
+                            payload = menuPayload,
+                            clientVersion = clientVer,
+                            visitorData = meta.visitorData,
+                            authUser = authUser,
+                            pageId = pageId,
+                            legacyAuthOnly = useLegacyAuth
+                        )
+                        if (res.code > 0) lastStatus = res.code
+                        if (res.error != null) lastError = res.error
+                        val parsed = res.json?.let(::parseAccountMenu)
+                        if (parsed != null) {
+                            configureSession(authUser, pageId, meta.visitorData, clientVer)
+                            return@withContext YtVerifyResult(
+                                name = parsed.first,
+                                handle = parsed.second,
+                                photoUrl = parsed.third,
+                                authUser = authUser,
+                                pageId = pageId,
+                                visitorData = meta.visitorData,
+                                clientVersion = clientVer
+                            )
+                        }
+                        // Don't waste retries on network errors
+                        if (res.code == 0 && res.error != null) break
+                    }
+                    // If HTTP 200 returned without header, try next pageId/authUser
+                    if (lastStatus == 0) break
+                }
+                if (lastStatus == 0) break
+            }
+
+            // 2. Fallback: verify via authenticated FEmusic_home (handles Brand/mobile sessions where account_menu omits header)
+            val homePayload = JSONObject()
+                .put("context", webRemixContext(clientVer, meta.visitorData))
+                .put("browseId", "FEmusic_home")
+            val homeRes = postJsonDetailed(
+                endpoint = "browse",
+                cookieHeader = safeCookie,
+                payload = homePayload,
+                clientVersion = clientVer,
+                visitorData = meta.visitorData,
+                authUser = initialAuthUser,
+                pageId = meta.pageId,
+                legacyAuthOnly = false
+            )
+            if (homeRes.code > 0) lastStatus = homeRes.code
+            if (homeRes.error != null) lastError = homeRes.error
+
+            val homeOk = homeRes.json != null && homeRes.code in 200..299
+            val shelvesFound = mutableListOf<JSONObject>()
+            if (homeRes.json != null) {
+                collectObjectsByKey(homeRes.json, "musicCarouselShelfRenderer", shelvesFound, 0)
+            }
+            if ((homeOk && shelvesFound.isNotEmpty()) || (meta.loggedIn && hasCookieAuth && homeOk)) {
+                configureSession(initialAuthUser, meta.pageId, meta.visitorData, clientVer)
+                val fallbackName = meta.domName.trim().ifBlank { "YouTube Music" }
+                return@withContext YtVerifyResult(
+                    name = fallbackName,
+                    handle = "",
+                    photoUrl = meta.domPhoto.takeIf { it.startsWith("https://") }.orEmpty(),
+                    authUser = initialAuthUser,
+                    pageId = meta.pageId,
+                    visitorData = meta.visitorData,
+                    clientVersion = clientVer
+                )
+            }
+
+            val diag = when {
+                lastStatus == 401 -> "Session rejected (HTTP 401). Sign out/reload music.youtube.com and retry Finish."
+                lastStatus == 403 -> "Access blocked (HTTP 403). Reload music.youtube.com and retry Finish."
+                lastStatus in 400..599 -> "YouTube Music returned HTTP $lastStatus. Wait a moment and retry Finish."
+                !lastError.isNullOrBlank() -> "Network error ($lastError). Check connection and retry Finish."
+                else -> "Could not verify session. Reload music.youtube.com and retry Finish."
+            }
+            YtVerifyResult(error = diag)
+        }
 
     suspend fun fetchFullPersonalizedHome(cookieHeader: String): YtHomeBundle = withContext(Dispatchers.IO) {
         val allShelves = mutableListOf<HomeShelf>()
@@ -502,34 +696,69 @@ object YtMusicAuthEngine {
     private fun sanitizeHeaderValue(raw: String): String =
         raw.replace("\r", "").replace("\n", "").filter { it.code in 32..126 }.trim()
 
-    private fun postJson(endpoint: String, cookieHeader: String?, payload: JSONObject): JSONObject? = try {
+    private fun postJson(endpoint: String, cookieHeader: String?, payload: JSONObject): JSONObject? =
+        postJsonDetailed(
+            endpoint = endpoint,
+            cookieHeader = cookieHeader,
+            payload = payload,
+            clientVersion = activeClientVer(),
+            visitorData = sessionVisitorData,
+            authUser = sessionAuthUser,
+            pageId = sessionPageId,
+            legacyAuthOnly = false
+        ).json
+
+    private fun postJsonDetailed(
+        endpoint: String,
+        cookieHeader: String?,
+        payload: JSONObject,
+        clientVersion: String = activeClientVer(),
+        visitorData: String = sessionVisitorData,
+        authUser: String = sessionAuthUser,
+        pageId: String = sessionPageId,
+        legacyAuthOnly: Boolean = false
+    ): HttpJsonResult = try {
         val url = "$ORIGIN/youtubei/v1/$endpoint${if (endpoint.contains("?")) "&" else "?"}prettyPrint=false"
         val builder = Request.Builder()
             .url(url)
             .header("User-Agent", UA)
+            .header("Accept", "*/*")
             .header("Origin", ORIGIN)
             .header("Referer", "$ORIGIN/")
             .header("X-Origin", ORIGIN)
-            .header("X-Goog-Api-Format-Version", "1")
             .header("X-YouTube-Client-Name", "67")
-            .header("X-YouTube-Client-Version", CLIENT_VER)
+            .header("X-YouTube-Client-Version", clientVersion)
             .post(payload.toString().toRequestBody(JSON_MEDIA))
+
+        if (!legacyAuthOnly) {
+            builder.header("X-Goog-Api-Format-Version", "1")
+        }
+        val safeVisitor = sanitizeHeaderValue(visitorData)
+        if (safeVisitor.isNotBlank()) {
+            builder.header("X-Goog-Visitor-Id", safeVisitor)
+        }
 
         if (!cookieHeader.isNullOrBlank()) {
             val safeCookie = sanitizeHeaderValue(cookieHeader)
-            val auth = buildFullAuthHeader(safeCookie)
+            val auth = if (legacyAuthOnly) buildSapisidAuthHeader(safeCookie) else buildFullAuthHeader(safeCookie)
             if (auth != null) {
+                val safeAuthUser = authUser.trim().takeIf { it.isNotEmpty() && it.all(Char::isDigit) } ?: "0"
                 builder.header("Cookie", safeCookie)
                 builder.header("Authorization", auth)
-                builder.header("X-Goog-AuthUser", "0")
+                builder.header("X-Goog-AuthUser", safeAuthUser)
+                builder.header("X-YouTube-Bootstrap-Logged-In", "true")
+                val safePageId = sanitizeHeaderValue(pageId)
+                if (safePageId.isNotBlank()) {
+                    builder.header("X-Goog-PageId", safePageId)
+                }
             }
         }
         NewPipeBootstrap.sharedHttpClient.newCall(builder.build()).execute().use { resp ->
             if (!resp.isSuccessful) {
                 Log.w(TAG, "YTM $endpoint returned HTTP ${resp.code}")
-                return@use null
+                return@use HttpJsonResult(code = resp.code, error = "HTTP ${resp.code}")
             }
-            val body = resp.body ?: return@use null
+            val body = resp.body ?: return@use HttpJsonResult(code = resp.code, error = "Empty response")
             val out = ByteArrayOutputStream()
             val buf = ByteArray(16 * 1024)
             var total = 0
@@ -542,23 +771,27 @@ object YtMusicAuthEngine {
                     out.write(buf, 0, n)
                 }
             }
-            JSONObject(out.toString(Charsets.UTF_8.name()))
+            HttpJsonResult(json = JSONObject(out.toString(Charsets.UTF_8.name())), code = resp.code)
         }
     } catch (e: Exception) {
         Log.w(TAG, "YTM $endpoint failed", e)
-        null
+        HttpJsonResult(error = e.javaClass.simpleName)
     }
 
-    private fun webRemixContext(): JSONObject {
+    private fun webRemixContext(
+        clientVersion: String = activeClientVer(),
+        visitorData: String = sessionVisitorData
+    ): JSONObject {
         val country = Locale.getDefault().country.takeIf { it.length == 2 } ?: "IN"
-        return JSONObject().put(
-            "client",
-            JSONObject()
-                .put("clientName", "WEB_REMIX")
-                .put("clientVersion", CLIENT_VER)
-                .put("hl", "en")
-                .put("gl", country)
-        )
+        val client = JSONObject()
+            .put("clientName", "WEB_REMIX")
+            .put("clientVersion", clientVersion)
+            .put("hl", "en")
+            .put("gl", country)
+        if (visitorData.isNotBlank()) {
+            client.put("visitorData", visitorData)
+        }
+        return JSONObject().put("client", client)
     }
 
     private fun extractTracksRecursive(node: Any?, out: MutableList<TrackItem>, depth: Int) {

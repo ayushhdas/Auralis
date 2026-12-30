@@ -1617,6 +1617,7 @@ class AuralisPlaybackController(
 
     fun signOutYtMusic() {
         scope.launch {
+            YtMusicAuthEngine.clearSession()
             prefsRepo.clearYtSession()
             _homeChips.value = emptyList()
             _ytPlaylists.value = emptyList()

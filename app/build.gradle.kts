@@ -13,8 +13,8 @@ android {
         applicationId = "com.auralis.player"
         minSdk = 28
         targetSdk = 35
-        versionCode = 8
-        versionName = "7.1.0"
+        versionCode = 9
+        versionName = "7.1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

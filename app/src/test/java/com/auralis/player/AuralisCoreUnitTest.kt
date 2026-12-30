@@ -381,4 +381,40 @@ class AuralisCoreUnitTest {
             }
         }
     }
+
+    @Test
+    fun fullSapisidAuthHeaderHashesEachCookieIndependently() {
+        val hdr = YtMusicAuthEngine.buildFullAuthHeader(
+            "SAPISID=token_a; __Secure-1PAPISID=token_b; __Secure-3PAPISID=token_c",
+            nowSec = 1700000000L
+        )
+        assertNotNull(hdr)
+        val parts = hdr!!.split(" ")
+        assertEquals(6, parts.size)
+        assertEquals("SAPISIDHASH", parts[0])
+        assertEquals("SAPISID1PHASH", parts[2])
+        assertEquals("SAPISID3PHASH", parts[4])
+        assertNotEquals(parts[1], parts[3])
+        assertNotEquals(parts[1], parts[5])
+        assertNotEquals(parts[3], parts[5])
+    }
+
+    @Test
+    fun fullSapisidAuthHeaderHandlesPartialAndFallbackCookies() {
+        val only1p = YtMusicAuthEngine.buildFullAuthHeader("__Secure-1PAPISID=tok1p", nowSec = 1700000000L)
+        assertNotNull(only1p)
+        assertTrue(only1p!!.startsWith("SAPISID1PHASH 1700000000_"))
+        assertFalse(only1p.contains("SAPISID3PHASH"))
+
+        val only3p = YtMusicAuthEngine.buildFullAuthHeader("__Secure-3PAPISID=tok3p", nowSec = 1700000000L)
+        assertNotNull(only3p)
+        assertTrue(only3p!!.startsWith("SAPISID3PHASH 1700000000_"))
+
+        val empty = YtMusicAuthEngine.buildFullAuthHeader("OTHER=foo", nowSec = 1700000000L)
+        assertNull(empty)
+
+        val prefs1p = com.auralis.player.data.prefs.UserPreferences(ytCookie = "__Secure-1PAPISID=tok1p")
+        assertTrue(prefs1p.isYtSignedIn)
+        assertEquals("", YtMusicAuthEngine.extractJsonText(null))
+    }
 }

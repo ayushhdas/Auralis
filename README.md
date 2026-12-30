@@ -13,7 +13,7 @@
 
 <p>
   <a href="https://github.com/ayushhdas/Auralis/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v7.1.0-ff2d55?style=for-the-badge&logo=android&logoColor=white" alt="Release v7.1.0" />
+    <img src="https://img.shields.io/badge/Release-v7.1.1-ff2d55?style=for-the-badge&logo=android&logoColor=white" alt="Release v7.1.1" />
   </a>
   <a href="https://github.com/ayushhdas/Auralis/actions/workflows/android-ci.yml">
     <img src="https://github.com/ayushhdas/Auralis/actions/workflows/android-ci.yml/badge.svg" alt="Android CI" />
@@ -27,7 +27,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/ayushhdas/Auralis/releases/latest"><strong>Download APK (v7.1.0)</strong></a>
+  <a href="https://github.com/ayushhdas/Auralis/releases/latest"><strong>Download APK (v7.1.1)</strong></a>
   &nbsp;·&nbsp;
   <a href="#-features">Features</a>
   &nbsp;·&nbsp;
@@ -51,7 +51,7 @@ Most media apps force a choice between a cluttered music client, a barebones loc
 | **Privacy-First** | Zero telemetry, zero analytics SDKs, no ads, and `usesCleartextTraffic="false"`. Optional YouTube Music sessions stay strictly on-device in Jetpack DataStore. |
 | **4K Rock-Solid** | Zero-copy `SurfaceView` Hardware Composer rendering, 64 MB memory-capped Media3 buffers, decoder fallback, and async `HandlerThread` `PixelCopy` Ambilight. |
 | **Phone & Tablet Native** | Responsive layouts adapting smoothly from compact phones (`3×3` Quick Dial) to portrait (`4×2`) and landscape (`5×2`) tablets with floating glass navigation. |
-| **Open & Verifiable** | Complete Kotlin source, automated GitHub Actions CI, `22/22` unit tests passing, MIT licensed, and published APK SHA-256 checksums. |
+| **Open & Verifiable** | Complete Kotlin source, automated GitHub Actions CI, `24/24` unit tests passing, MIT licensed, and published APK SHA-256 checksums. |
 
 ---
 
@@ -155,27 +155,27 @@ flowchart LR
 
 ## 📥 Download & Install
 
-1. Open the **[Latest Release (v7.1.0)](https://github.com/ayushhdas/Auralis/releases/latest)**.
-2. Download **`Auralis-v7.1.apk`** (`142 MB`, universal `arm64-v8a` + `armeabi-v7a`).
+1. Open the **[Latest Release (v7.1.1)](https://github.com/ayushhdas/Auralis/releases/latest)**.
+2. Download **`Auralis-v7.1.1.apk`** (`142 MB`, universal `arm64-v8a` + `armeabi-v7a`).
 3. Allow *"Install unknown apps"* if prompted by Android, then install and enjoy.
 
-> **Upgrading from v6.0 or v7.0?** v7.1.0 is signed with the same key and installs directly over your existing app while preserving your library, playlists, and settings.
+> **Upgrading from v6.0, v7.0, or v7.1.0?** v7.1.1 is signed with the same key and installs directly over your existing app while preserving your library, playlists, and settings.
 
 ### Verify Your Download
 
 Compare the checksum below against the file you downloaded to confirm integrity:
 
 ```bash
-sha256sum Auralis-v7.1.apk
-# Expected: c3d76d6a1b00d7c08e2e8974c8eed9a36d7574a1d1a252d439e9dba7b49893f1
+sha256sum Auralis-v7.1.1.apk
+# Expected: f17690e4889ce08d83da96ee1cf3a16268e6a658465490bb2d9cdff86612107a
 ```
 
 | Field | Value |
 | :--- | :--- |
-| **Version** | `7.1.0` (`versionCode = 8`) |
-| **APK SHA-256** | `c3d76d6a1b00d7c08e2e8974c8eed9a36d7574a1d1a252d439e9dba7b49893f1` |
+| **Version** | `7.1.1` (`versionCode = 9`) |
+| **APK SHA-256** | `f17690e4889ce08d83da96ee1cf3a16268e6a658465490bb2d9cdff86612107a` |
 | **Signing Cert SHA-256** | `5948c68673d783593386b31f22724f2fd4a864ebafb93ca70db1f8bf788fc6b0` |
-| **Automated Checks** | `22/22` unit tests passing · `lintVitalRelease` clean · `apksigner` verified |
+| **Automated Checks** | `24/24` unit tests passing · `lintVitalRelease` clean · `apksigner` verified |
 
 > *Note on signing:* Sideload release APKs are signed with the standard Android debug certificate so the repository stays 100% reproducible without committing a private keystore. Always verify against the checksums above or build directly from source.
 

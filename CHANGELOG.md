@@ -2,6 +2,16 @@
 
 All notable changes to **Auralis** are documented in this file.
 
+## [7.1.1] — 2026-12-30
+
+### Fixed — YouTube Music Sign-In & Brand Accounts
+- **Spec-compliant auth headers:** `SAPISIDHASH`, `SAPISID1PHASH`, and `SAPISID3PHASH` now each hash their own matching cookie (`SAPISID`, `__Secure-1PAPISID`, `__Secure-3PAPISID`) instead of reusing a single hash (which triggered `HTTP 401` on rotated sessions).
+- **Brand Account & multi-account support:** Reads live `ytcfg` metadata (`SESSION_INDEX` → `X-Goog-AuthUser`, `DELEGATED_SESSION_ID` → `X-Goog-PageId`, `VISITOR_DATA`, `INNERTUBE_CLIENT_VERSION`) from the signed-in WebView and persists them locally so Brand Accounts (and multi-profile Google logins) connect and sync Home & Playlists cleanly across restarts.
+- **Resilient session verification:** Supports both `simpleText` and `runs` in `account/account_menu`, retries across legacy `SAPISIDHASH` and `authUser` `0/1/2`, falls back to verifying via `FEmusic_home` when `account_menu` omits header metadata, and shows real diagnostic HTTP/network errors instead of a generic message.
+- **Multi-domain cookie merge:** Merges `youtube.com`, `www.youtube.com`, and `music.youtube.com` cookies and recognizes `__Secure-1PAPISID` across both login and `UserPreferences.isYtSignedIn`.
+
+---
+
 ## [7.1.0] — 2026-12-30
 
 ### Fixed — 4K Video Stability & Performance
