@@ -1,0 +1,58 @@
+name: Bug Report
+description: Report a crash, playback issue, or visual bug in Auralis
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve **Auralis**! Please include your version and device details so we can reproduce the issue quickly.
+  - type: input
+    id: version
+    attributes:
+      label: Auralis Version
+      placeholder: "e.g., v7.1.0"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device & Android Version
+      placeholder: "e.g., Pixel 8 / Galaxy Tab S9 — Android 15"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Music Player & DSP
+        - Synced Lyrics
+        - Home / Recommendations / YT Playlists
+        - 4K Video Player / Ambilight
+        - Subtitles / VLC Fallback
+        - UI / Tablet Layout
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open ...
+        2. Play ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs Actual Behavior
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Screenshots or Logcat (optional)
+      description: Please strip any personal cookies or API keys before pasting logs.

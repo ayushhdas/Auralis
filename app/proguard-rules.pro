@@ -1,0 +1,6 @@
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keep class org.schabi.newpipe.** { *; }
+-keep class org.mozilla.** { *; }
+-dontwarn org.mozilla.**
+-keep class org.videolan.libvlc.** { *; }
+-keep class com.auralis.player.data.db.** { *; }

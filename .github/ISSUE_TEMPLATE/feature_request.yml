@@ -1,0 +1,24 @@
+name: Feature Request
+description: Suggest an improvement or new capability for Auralis
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What would you like to see?
+      placeholder: Describe the feature, visual effect, or workflow improvement clearly.
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Why would it help?
+      placeholder: Explain the problem it solves or how it improves daily listening/watching.
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: References or Inspiration (optional)
+      placeholder: Links to mockups, open-source apps, or examples.
